@@ -1,0 +1,232 @@
+# Local PC Docker Compose — HTTP only (no SSL/domain, uses your direct real IP).
+# Start 1 lightweight device (recommended on 8 GB RAM):
+#   docker compose -f docker-compose.local.yml up -d --build
+#
+# Start multiple devices (needs more RAM/CPU — 16+ GB RAM recommended):
+#   docker compose -f docker-compose.local.yml --profile multi up -d --build
+#
+# Then open Chrome at: http://localhost
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    container_name: emulator-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.local.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - emulator-network
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: emulator-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    networks:
+      - emulator-network
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: emulator-postgres
+    environment:
+      POSTGRES_DB: emulator_platform
+      POSTGRES_USER: emulator_admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local_emulator_pass_2026}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - emulator-network
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: emulator-backend
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://emulator_admin:${DB_PASSWORD:-local_emulator_pass_2026}@postgres:5432/emulator_platform
+      REDIS_URL: redis://redis:6379
+      # Default matches emulator-1 only (safe on 8 GB RAM). For --profile multi, set EMULATOR_SLOTS in .env
+      EMULATOR_SLOTS: ${EMULATOR_SLOTS:-[{"slotId":1,"device":"Samsung Galaxy S10","containerName":"android-emulator-1","vncPort":6090,"adbPort":5554}]}
+      MAX_CONCURRENT_EMULATORS: ${MAX_CONCURRENT_EMULATORS:-1}
+      VNC_PORT_START: 6090
+      ADB_PORT_START: 5554
+      SLOT_NAME_PREFIX: android-emulator-
+      SESSION_TIMEOUT_MINUTES: ${SESSION_TIMEOUT_MINUTES:-0}
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      UPLOAD_DIR: /app/apks
+      LOG_DIR: /app/logs
+    ports:
+      - "3001:3001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./apks:/app/apks
+      - ./logs:/app/logs
+    networks:
+      - emulator-network
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+
+  emulator-1:
+    build:
+      context: ./emulator
+      dockerfile: Dockerfile
+    image: android-emulator-platform-emulator:latest
+    container_name: android-emulator-1
+    privileged: true
+    environment:
+      EMULATOR_DEVICE: "Samsung Galaxy S10"
+      WEB_VNC: "true"
+      APPIUM: "false"
+      EMULATOR_TIMEOUT: 0
+      EMULATOR_NO_BOOT_ANIM: "true"
+      # Software GPU fallback so it runs without Linux /dev/dri Intel GPU device
+      EMULATOR_ADDITIONAL_ARGS: "-cores 2 -memory 2048 -no-snapshot-save -gpu swiftshader_indirect"
+      SCREEN_WIDTH: 1280
+      SCREEN_HEIGHT: 720
+      SCREEN_DEPTH: "24+32"
+    ports:
+      - "6080:6080"
+      - "5554:5554"
+    devices:
+      - /dev/kvm
+    volumes:
+      - ./apks:/tmp/apks
+    networks:
+      - emulator-network
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 3g
+
+  scrcpy-1:
+    build:
+      context: ./scrcpy-display
+      dockerfile: Dockerfile
+    image: scrcpy-display:local
+    container_name: emulator-scrcpy-1
+    environment:
+      EMU: "android-emulator-1:5555"
+      MAX_SIZE: "1080"
+      XVFB_W: "540"
+      XVFB_H: "1140"
+    ports:
+      - "6090:6080"
+    depends_on:
+      - emulator-1
+    networks:
+      - emulator-network
+    restart: unless-stopped
+
+  emulator-2:
+    profiles: ["multi"]
+    image: android-emulator-platform-emulator:latest
+    container_name: android-emulator-2
+    privileged: true
+    environment:
+      EMULATOR_DEVICE: "Nexus 5"
+      WEB_VNC: "true"
+      APPIUM: "false"
+      EMULATOR_TIMEOUT: 0
+      EMULATOR_NO_BOOT_ANIM: "true"
+      EMULATOR_ADDITIONAL_ARGS: "-cores 2 -memory 2048 -no-snapshot-save -gpu swiftshader_indirect"
+      SCREEN_WIDTH: 1280
+      SCREEN_HEIGHT: 720
+      SCREEN_DEPTH: "24+32"
+    ports:
+      - "6081:6080"
+      - "5555:5554"
+    devices:
+      - /dev/kvm
+    volumes:
+      - ./apks:/tmp/apks
+    networks:
+      - emulator-network
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 3g
+
+  scrcpy-2:
+    profiles: ["multi"]
+    image: scrcpy-display:local
+    container_name: emulator-scrcpy-2
+    environment:
+      EMU: "android-emulator-2:5555"
+      MAX_SIZE: "1080"
+      XVFB_W: "540"
+      XVFB_H: "1140"
+    ports:
+      - "6091:6080"
+    depends_on:
+      - emulator-2
+    networks:
+      - emulator-network
+    restart: unless-stopped
+
+  emulator-3:
+    profiles: ["multi"]
+    image: android-emulator-platform-emulator:latest
+    container_name: android-emulator-3
+    privileged: true
+    environment:
+      EMULATOR_DEVICE: "Samsung Galaxy S6"
+      WEB_VNC: "true"
+      APPIUM: "false"
+      EMULATOR_TIMEOUT: 0
+      EMULATOR_NO_BOOT_ANIM: "true"
+      EMULATOR_ADDITIONAL_ARGS: "-cores 2 -memory 2048 -no-snapshot-save -gpu swiftshader_indirect"
+      SCREEN_WIDTH: 1280
+      SCREEN_HEIGHT: 720
+      SCREEN_DEPTH: "24+32"
+    ports:
+      - "6082:6080"
+      - "5556:5554"
+    devices:
+      - /dev/kvm
+    volumes:
+      - ./apks:/tmp/apks
+    networks:
+      - emulator-network
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 3g
+
+  scrcpy-3:
+    profiles: ["multi"]
+    image: scrcpy-display:local
+    container_name: emulator-scrcpy-3
+    environment:
+      EMU: "android-emulator-3:5555"
+      MAX_SIZE: "1080"
+      XVFB_W: "540"
+      XVFB_H: "1140"
+    ports:
+      - "6092:6080"
+    depends_on:
+      - emulator-3
+    networks:
+      - emulator-network
+    restart: unless-stopped
+
+networks:
+  emulator-network:
+    name: emulator-network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.80.0.0/24
+
+volumes:
+  postgres-data:

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Android Live Screen</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; width: 100%; height: 100%;
+      background: #000; overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    #stage {
+      position: relative; width: 100vw; height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      background: #000; cursor: pointer; outline: none;
+    }
+    #screen {
+      max-width: 100%; max-height: 100%;
+      width: 100%; height: 100%;
+      object-fit: contain; display: none;
+      -webkit-user-drag: none;
+    }
+    #status {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 12px; color: #e2e8f0; text-align: center;
+      padding: 20px; font-size: 13px; background: #070b11;
+    }
+    .spinner {
+      width: 30px; height: 30px;
+      border: 3px solid rgba(45, 212, 191, 0.2);
+      border-top-color: #2dd4bf; border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+      display: none;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #actionBtn {
+      display: none;
+      border: 0; border-radius: 10px; padding: 10px 18px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      background: #0d9488; color: #fff;
+    }
+    #actionBtn:hover { background: #14b8a6; }
+    #badge {
+      position: absolute; top: 8px; right: 8px;
+      padding: 3px 8px; border-radius: 999px;
+      font-size: 10px; font-weight: 600;
+      background: rgba(15, 23, 42, 0.78); color: #2dd4bf;
+      pointer-events: none; display: none;
+    }
+    #meta {
+      font-size: 11px; color: #94a3b8; max-width: 280px; line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" tabindex="0">
+    <img id="screen" alt="Android Screen" draggable="false" />
+    <div id="status">
+      <div class="spinner" id="spinner"></div>
+      <div id="statusText">Checking Android status…</div>
+      <div id="meta"></div>
+      <button id="actionBtn" type="button">Start Android Now</button>
+    </div>
+    <div id="badge">LIVE</div>
+  </div>
+  <script>
+    const match = window.location.pathname.match(/\/stream\/(\d+)\//);
+    const slotId = match ? match[1] : '1';
+    const base = `/stream/${slotId}`;
+    const vid = Math.random().toString(36).slice(2, 10);
+
+    const stage = document.getElementById('stage');
+    const img = document.getElementById('screen');
+    const status = document.getElementById('status');
+    const spinner = document.getElementById('spinner');
+    const statusText = document.getElementById('statusText');
+    const meta = document.getElementById('meta');
+    const actionBtn = document.getElementById('actionBtn');
+    const badge = document.getElementById('badge');
+
+    let ready = false;
+    let alive = true;
+    let down = null;
+
+    actionBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      actionBtn.style.display = 'none';
+      spinner.style.display = 'block';
+      statusText.textContent = 'Starting Android emulator…';
+      meta.textContent = 'First boot takes 1–3 min (this is NOT a download).';
+      try {
+        await fetch(`/api/emulator/slots/${slotId}/start`, { method: 'POST' });
+      } catch {}
+    });
+
+    function renderState(d) {
+      if (d.status === 'booting') {
+        spinner.style.display = 'block';
+        actionBtn.style.display = 'none';
+        statusText.textContent = d.message || 'Booting Android…';
+        meta.textContent = `Slot #${d.slotId} is starting up (NOT downloading). Keep only 1 Android 37 slot booting at a time.`;
+      } else if (d.status === 'error') {
+        spinner.style.display = 'none';
+        actionBtn.style.display = 'inline-block';
+        actionBtn.textContent = 'Retry Start';
+        statusText.textContent = 'Android failed to start';
+        meta.textContent = d.message || 'Check logs and try again.';
+      } else if (d.status === 'stopped') {
+        spinner.style.display = 'none';
+        actionBtn.style.display = 'inline-block';
+        actionBtn.textContent = 'Start Android Now';
+        statusText.textContent = `Slot #${d.slotId} is stopped (Idle)`;
+        meta.textContent = 'Click the button below to boot Android.';
+      }
+    }
+
+    function loadNextFrame() {
+      if (!alive) return;
+      const loader = new Image();
+      loader.onload = () => {
+        if (!alive) return;
+        img.src = loader.src;
+        if (!ready) {
+          ready = true;
+          img.style.display = 'block';
+          status.style.display = 'none';
+          badge.style.display = 'block';
+        }
+        setTimeout(loadNextFrame, 160);
+      };
+      loader.onerror = async () => {
+        if (!alive) return;
+        if (ready) {
+          ready = false;
+          img.style.display = 'none';
+          status.style.display = 'flex';
+          badge.style.display = 'none';
+        }
+        try {
+          const r = await fetch(`${base}/status?vid=${vid}`);
+          if (r.ok) renderState(await r.json());
+        } catch {
+          spinner.style.display = 'none';
+          statusText.textContent = 'Server unreachable';
+          meta.textContent = 'Make sure START-LOCAL.bat is running.';
+        }
+        setTimeout(loadNextFrame, 1500);
+      };
+      loader.src = `${base}/frame.png?vid=${vid}&t=${Date.now()}`;
+    }
+
+    async function pollMeta() {
+      if (!alive) return;
+      try {
+        const r = await fetch(`${base}/status?vid=${vid}`);
+        if (r.ok) {
+          const d = await r.json();
+          if (ready) badge.textContent = `LIVE · #${d.slotId} · ${d.viewers || 1} tab`;
+          else renderState(d);
+        }
+      } catch {}
+      setTimeout(pollMeta, 2500);
+    }
+
+    function getNormalizedCoords(clientX, clientY) {
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const natRatio = (img.naturalWidth || 720) / (img.naturalHeight || 1520);
+      const boxRatio = rect.width / rect.height;
+      let renderW = rect.width, renderH = rect.height, offsetX = 0, offsetY = 0;
+      if (natRatio > boxRatio) {
+        renderH = rect.width / natRatio;
+        offsetY = (rect.height - renderH) / 2;
+      } else {
+        renderW = rect.height * natRatio;
+        offsetX = (rect.width - renderW) / 2;
+      }
+      return {
+        xFrac: Math.max(0, Math.min(1, (clientX - rect.left - offsetX) / renderW)),
+        yFrac: Math.max(0, Math.min(1, (clientY - rect.top - offsetY) / renderH)),
+      };
+    }
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target === actionBtn) return;
+      stage.focus();
+      if (!ready) return;
+      const c = getNormalizedCoords(e.clientX, e.clientY);
+      if (c) down = { ...c, t: Date.now(), px: e.clientX, py: e.clientY };
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!down || !ready) { down = null; return; }
+      const up = getNormalizedCoords(e.clientX, e.clientY);
+      const start = down;
+      down = null;
+      if (!up) return;
+      const dist = Math.hypot(e.clientX - start.px, e.clientY - start.py);
+      const dur = Math.max(80, Math.min(1200, Date.now() - start.t));
+      if (dist < 10) {
+        fetch(`${base}/tap`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ xFrac: start.xFrac, yFrac: start.yFrac }),
+        }).catch(() => {});
+      } else {
+        fetch(`${base}/swipe`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ x1Frac: start.xFrac, y1Frac: start.yFrac, x2Frac: up.xFrac, y2Frac: up.yFrac, durationMs: dur }),
+        }).catch(() => {});
+      }
+    });
+
+    const SPECIAL_KEYS = {
+      Enter: 'KEYCODE_ENTER', Backspace: 'KEYCODE_DEL', Tab: 'KEYCODE_TAB',
+      Escape: 'KEYCODE_BACK', ArrowUp: 'KEYCODE_DPAD_UP', ArrowDown: 'KEYCODE_DPAD_DOWN',
+      ArrowLeft: 'KEYCODE_DPAD_LEFT', ArrowRight: 'KEYCODE_DPAD_RIGHT',
+    };
+
+    stage.addEventListener('keydown', (e) => {
+      if (!ready || e.ctrlKey || e.metaKey || e.altKey) return;
+      const special = SPECIAL_KEYS[e.key];
+      if (special) {
+        e.preventDefault();
+        fetch(`${base}/key`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keycode: special }),
+        }).catch(() => {});
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        fetch(`${base}/text`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: e.key }),
+        }).catch(() => {});
+      }
+    });
+
+    window.addEventListener('beforeunload', () => { alive = false; });
+    loadNextFrame();
+    pollMeta();
+  </script>
+</body>
+</html>

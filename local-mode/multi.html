@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Multi-Mobile Wall — Android Emulator Platform</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #070b11; color: #e2e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+      padding: 12px 18px; background: rgba(10, 15, 24, 0.94);
+      border-bottom: 1px solid #1e293b; backdrop-filter: blur(8px);
+    }
+    h1 { font-size: 16px; margin: 0; color: #2dd4bf; }
+    .pill {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px;
+      background: #111827; border: 1px solid #1f2937; color: #cbd5e1;
+    }
+    .warn { color: #fbbf24; border-color: #78350f; }
+    .btn {
+      border: 0; border-radius: 8px; padding: 8px 12px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      background: #0d9488; color: #fff; text-decoration: none;
+    }
+    .btn:hover { background: #14b8a6; }
+    .btn.sec { background: #1e293b; color: #e2e8f0; }
+    .btn.sec:hover { background: #334155; }
+    .btn.danger { background: #991b1b; }
+    .spacer { flex: 1; }
+    main { padding: 18px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+    .card {
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 14px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .card-head {
+      padding: 10px 12px; display: flex; align-items: center; gap: 8px;
+      border-bottom: 1px solid #1e293b; font-size: 13px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+    .dot.ready { background: #22c55e; }
+    .dot.booting { background: #f59e0b; }
+    .dot.error { background: #ef4444; }
+    iframe { width: 100%; height: 480px; border: 0; background: #000; }
+    .card-foot {
+      padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px;
+      border-top: 1px solid #1e293b; background: #0b1220;
+    }
+    .apk-bar {
+      padding: 10px 18px; background: #0b1220; border-bottom: 1px solid #1e293b;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px;
+    }
+    select {
+      background: #0f172a; color: #e2e8f0; border: 1px solid #334155;
+      border-radius: 8px; padding: 6px 10px; font-size: 12px;
+    }
+    #msg { color: #2dd4bf; }
+    .logs {
+      margin: 0 18px 24px; background: #020617; border: 1px solid #1e293b;
+      border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, monospace;
+      font-size: 11px; color: #94a3b8; max-height: 180px; overflow: auto; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Multi-Mobile Control Wall</h1>
+    <span id="ramPill" class="pill">RAM: loading…</span>
+    <span id="countPill" class="pill">Slots: 0</span>
+    <div class="spacer"></div>
+    <button class="btn" onclick="addSlot(true)">+ Add Samsung Mobile</button>
+    <a class="btn sec" href="/">Single Dashboard</a>
+  </header>
+
+  <div class="apk-bar">
+    <strong>APK Broadcast:</strong>
+    <select id="apkSelect"><option value="">Loading APKs…</option></select>
+    <button class="btn" onclick="installAll()">Install on ALL Live Mobiles</button>
+    <label class="btn sec">
+      Upload APK <input type="file" accept=".apk" hidden onchange="uploadApk(this)" />
+    </label>
+    <span id="msg"></span>
+  </div>
+
+  <main id="grid"></main>
+  <div class="logs" id="logs">Loading logs…</div>
+
+  <script>
+    let renderedIds = '';
+
+    async function refresh() {
+      const [poolRes, apkRes, logRes] = await Promise.all([
+        fetch('/api/emulator/pool'),
+        fetch('/api/upload/apks'),
+        fetch('/api/emulator/logs'),
+      ]);
+      const pool = await poolRes.json();
+      const apks = await apkRes.json();
+      const logs = await logRes.json();
+
+      const sys = pool.system || {};
+      const ramPill = document.getElementById('ramPill');
+      ramPill.textContent = `RAM Free: ${sys.freeRamMB ?? '?'} / ${sys.totalRamMB ?? '?'} MB · ${sys.cpuCount ?? '?'} CPUs`;
+      ramPill.className = `pill ${(sys.freeRamMB || 0) < 2000 ? 'warn' : ''}`;
+      document.getElementById('countPill').textContent = `Slots: ${pool.total} (No Software Limit)`;
+
+      const ids = (pool.slots || []).map((s) => s.slotId).join(',');
+      if (ids !== renderedIds) {
+        renderedIds = ids;
+        document.getElementById('grid').innerHTML = (pool.slots || []).map((s) => `
+          <div class="card" id="card-${s.slotId}">
+            <div class="card-head">
+              <span class="dot ${s.status}" id="dot-${s.slotId}"></span>
+              <strong>#${s.slotId} ${s.device}</strong>
+              <span style="margin-left:auto;color:#64748b" id="st-${s.slotId}">${s.status}</span>
+            </div>
+            <iframe src="/stream/${s.slotId}/phone.html" title="slot-${s.slotId}"></iframe>
+            <div class="card-foot">
+              <button class="btn" onclick="startSlot(${s.slotId})">Start</button>
+              <button class="btn sec" onclick="stopSlot(${s.slotId})">Stop</button>
+              <button class="btn sec" onclick="sendKey(${s.slotId}, 'KEYCODE_HOME')">Home</button>
+              <button class="btn sec" onclick="sendKey(${s.slotId}, 'KEYCODE_BACK')">Back</button>
+              <a class="btn sec" href="/stream/${s.slotId}/phone.html" target="_blank">New Tab ↗</a>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        for (const s of (pool.slots || [])) {
+          const dot = document.getElementById(`dot-${s.slotId}`);
+          const st = document.getElementById(`st-${s.slotId}`);
+          if (dot) dot.className = `dot ${s.status}`;
+          if (st) st.textContent = `${s.status} · ${s.viewers || 0} tab`;
+        }
+      }
+
+      const sel = document.getElementById('apkSelect');
+      const prev = sel.value;
+      if (!apks.apks?.length) {
+        sel.innerHTML = '<option value="">No APK uploaded yet</option>';
+      } else {
+        sel.innerHTML = apks.apks.map((a) => `<option value="${a.id}">${a.original_name}</option>`).join('');
+        if (prev) sel.value = prev;
+      }
+
+      const logEl = document.getElementById('logs');
+      logEl.textContent = (logs.logs || []).slice(-35).join('\n') || 'No logs yet.';
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function addSlot(start) {
+      setMsg('Adding Samsung slot…');
+      const r = await fetch('/api/emulator/slots/add', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start }),
+      });
+      const d = await r.json();
+      setMsg(`Added slot #${d.slot?.slotId}!`);
+      refresh();
+    }
+    async function startSlot(id) {
+      await fetch(`/api/emulator/slots/${id}/start`, { method: 'POST' });
+      setMsg(`Starting slot #${id}…`);
+      refresh();
+    }
+    async function stopSlot(id) {
+      await fetch(`/api/emulator/slots/${id}/stop`, { method: 'POST' });
+      setMsg(`Stopped slot #${id}.`);
+      refresh();
+    }
+    async function sendKey(id, keycode) {
+      await fetch(`/stream/${id}/key`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keycode }),
+      });
+    }
+    async function uploadApk(input) {
+      const f = input.files?.[0];
+      if (!f) return;
+      setMsg(`Uploading ${f.name}…`);
+      const fd = new FormData();
+      fd.append('apk', f);
+      const r = await fetch('/api/upload/apk', { method: 'POST', body: fd });
+      const d = await r.json();
+      setMsg(r.ok ? `Uploaded ${d.filename}!` : `Error: ${d.error}`);
+      input.value = '';
+      refresh();
+    }
+    async function installAll() {
+      const apkId = document.getElementById('apkSelect').value;
+      if (!apkId) return setMsg('Upload/select an APK first.');
+      setMsg('Installing on ALL live mobiles…');
+      const r = await fetch('/api/upload/install-all', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apkId }),
+      });
+      const d = await r.json();
+      if (!r.ok) return setMsg(`Error: ${d.error}`);
+      const ok = (d.results || []).filter((x) => x.success).length;
+      setMsg(`Installed on ${ok}/${d.totalTargets} live mobiles!`);
+    }
+    function setMsg(t) { document.getElementById('msg').textContent = t; }
+
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>

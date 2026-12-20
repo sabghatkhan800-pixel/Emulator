@@ -1,0 +1,11 @@
+node_modules
+dist
+.vite
+.env
+.env.local
+logs
+*.log
+apks
+local-mode/data.json
+*.apk
+.DS_Store
